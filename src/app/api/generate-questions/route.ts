@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import Groq from "groq-sdk";
-import PDFParser from "pdf2json";
+import { parsePDF } from "@/utils/pdfParser";
 
 
 export async function POST(req: NextRequest) {
@@ -19,15 +19,7 @@ export async function POST(req: NextRequest) {
     const buffer = await resume.arrayBuffer();
     
     // Parse PDF
-    const pdfParser = new (PDFParser as any)(null, 1);
-    
-    const pdfText: string = await new Promise((resolve, reject) => {
-      pdfParser.on("pdfParser_dataError", (errData: any) => reject(errData.parserError));
-      pdfParser.on("pdfParser_dataReady", () => {
-        resolve(pdfParser.getRawTextContent());
-      });
-      pdfParser.parseBuffer(Buffer.from(buffer));
-    });
+    const pdfText: string = await parsePDF(buffer);
 
     // Call Groq
     const groq = new Groq({ apiKey: process.env.GROQ_API_KEY || "dummy" });
