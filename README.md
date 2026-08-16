@@ -1,6 +1,6 @@
 # AI Interview Coach
 
-An AI-powered mock interview application built with Next.js 16 (App Router), leveraging Groq's high-speed inference for `llama-3.3-70b-versatile` and Whisper audio transcription.
+An AI-powered mock interview application built with Next.js 16 (App Router), leveraging Groq's high-speed inference for `qwen/qwen3.6-27b` and Whisper audio transcription.
 
 ## Features
 

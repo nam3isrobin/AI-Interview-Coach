@@ -50,7 +50,7 @@ Provide a detailed evaluation in JSON format with the following structure:
 
     const completion = await groq.chat.completions.create({
       messages: [{ role: "user", content: prompt }],
-      model: "llama-3.3-70b-versatile",
+      model: "qwen/qwen3.6-27b",
       temperature: 0.7,
       response_format: { type: "json_object" }
     });
