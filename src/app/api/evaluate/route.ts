@@ -1,38 +1,68 @@
 import { NextRequest, NextResponse } from "next/server";
-import Groq from "groq-sdk";
+import { CHAT_MODEL, groq } from "@/utils/groqClient";
 import { parsePDF } from "@/utils/pdfParser";
-
-const groq = new Groq({ apiKey: process.env.GROQ_API_KEY || "dummy" });
+import {
+  validateResumeFile,
+  validateTextField,
+} from "@/utils/validation";
+import { rateLimit } from "@/utils/rateLimit";
 
 export async function POST(req: NextRequest) {
+  const limit = rateLimit(req);
+  if (!limit.allowed) {
+    return NextResponse.json(
+      { error: "Too many requests. Please try again later." },
+      { status: 429, headers: { "Retry-After": String(limit.retryAfter) } }
+    );
+  }
+
   try {
     const formData = await req.formData();
-    const resume = formData.get("resume") as File | null;
-    const jd = formData.get("jd") as string | null;
-    const questions = formData.get("questions") as string | null;
-    const transcript = formData.get("transcript") as string | null;
+    const resume = formData.get("resume");
+    const jd = formData.get("jd");
+    const questions = formData.get("questions");
+    const transcript = formData.get("transcript");
 
-    if (!resume || !jd || !questions || !transcript) {
-      return NextResponse.json({ error: "Missing required fields" }, { status: 400 });
+    const resumeError = validateResumeFile(resume);
+    if (resumeError) {
+      return NextResponse.json({ error: resumeError }, { status: 400 });
     }
 
-    const buffer = await resume.arrayBuffer();
+    const jdError = validateTextField(jd, "Job description", 20_000);
+    if (jdError) {
+      return NextResponse.json({ error: jdError }, { status: 400 });
+    }
+
+    const questionsError = validateTextField(questions, "Questions", 20_000);
+    if (questionsError) {
+      return NextResponse.json({ error: questionsError }, { status: 400 });
+    }
+
+    const transcriptError = validateTextField(transcript, "Transcript", 50_000);
+    if (transcriptError) {
+      return NextResponse.json({ error: transcriptError }, { status: 400 });
+    }
+
+    const buffer = await (resume as File).arrayBuffer();
+    const jdText = jd as string;
+    const questionsText = questions as string;
+    const transcriptText = transcript as string;
     
     // Parse PDF
     const pdfText: string = await parsePDF(buffer);
 
     const prompt = `You are an expert AI interview coach. Please evaluate the user's interview performance based on the following context.
 Job Description:
-${jd}
+${jdText}
 
 Resume:
 ${pdfText}
 
 Interview Questions Asked:
-${questions}
+${questionsText}
 
 User's Answers (Transcript):
-${transcript}
+${transcriptText}
 
 Provide a detailed evaluation in JSON format with the following structure:
 {
@@ -50,7 +80,7 @@ Provide a detailed evaluation in JSON format with the following structure:
 
     const completion = await groq.chat.completions.create({
       messages: [{ role: "user", content: prompt }],
-      model: "qwen/qwen3.6-27b",
+      model: CHAT_MODEL,
       temperature: 0.7,
       response_format: { type: "json_object" }
     });
@@ -59,10 +89,13 @@ Provide a detailed evaluation in JSON format with the following structure:
     const evaluation = JSON.parse(content);
 
     return NextResponse.json(evaluation);
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("Evaluation error:", error);
     return NextResponse.json(
-      { error: "Failed to evaluate interview", details: error.message },
+      {
+        error: "Failed to evaluate interview",
+        details: error instanceof Error ? error.message : "Unknown error",
+      },
       { status: 500 }
     );
   }
