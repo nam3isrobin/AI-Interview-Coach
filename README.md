@@ -14,7 +14,7 @@ An AI-powered mock interview application built with Next.js 16 (App Router), lev
 
 - **Framework:** Next.js 16 (App Router)
 - **Styling:** Vanilla CSS
-- **AI Models:** Groq Llama-3.3-70B (Evaluation & Generation), Groq Whisper (Speech-to-Text)
+- **AI Models:** Groq Qwen 3.6-27B (Evaluation & Generation), Groq Whisper (Speech-to-Text)
 - **Utilities:** `pdf2json` (server-side resume parsing)
 
 ## Getting Started
