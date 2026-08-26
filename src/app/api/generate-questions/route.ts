@@ -1,39 +1,51 @@
 import { NextRequest, NextResponse } from "next/server";
-import Groq from "groq-sdk";
+import { CHAT_MODEL, groq } from "@/utils/groqClient";
 import { parsePDF } from "@/utils/pdfParser";
-
+import { rateLimit } from "@/utils/rateLimit";
+import { validateResumeFile, validateTextField } from "@/utils/validation";
 
 export async function POST(req: NextRequest) {
+  const limit = rateLimit(req);
+  if (!limit.allowed) {
+    return NextResponse.json(
+      { error: "Too many requests. Please try again later." },
+      { status: 429, headers: { "Retry-After": String(limit.retryAfter) } }
+    );
+  }
+
   try {
     const formData = await req.formData();
-    const resume = formData.get("resume") as File | null;
-    const jd = (formData.get("jd") || formData.get("jobDescription")) as string | null;
+    const resume = formData.get("resume");
+    const jd = formData.get("jd") || formData.get("jobDescription");
 
-    if (!resume || !jd) {
-      return NextResponse.json(
-        { error: "Resume and job description are required" },
-        { status: 400 }
-      );
+    const resumeError = validateResumeFile(resume);
+    if (resumeError) {
+      return NextResponse.json({ error: resumeError }, { status: 400 });
     }
 
-    const buffer = await resume.arrayBuffer();
+    const jdError = validateTextField(jd, "Job description", 20_000);
+    if (jdError) {
+      return NextResponse.json({ error: jdError }, { status: 400 });
+    }
+
+    const buffer = await (resume as File).arrayBuffer();
+    const jdText = jd as string;
     
     // Parse PDF
     const pdfText: string = await parsePDF(buffer);
 
     // Call Groq
-    const groq = new Groq({ apiKey: process.env.GROQ_API_KEY || "dummy" });
     const prompt = `You are an expert AI interview coach. Based on the following resume and job description, generate 15 relevant interview questions. Return a JSON object with a single key "questions" containing an array of strings, where each string is a question.
 
 Job Description:
-${jd}
+${jdText}
 
 Resume:
 ${pdfText}`;
 
     const completion = await groq.chat.completions.create({
       messages: [{ role: "user", content: prompt }],
-      model: "qwen/qwen3.6-27b",
+      model: CHAT_MODEL,
       temperature: 0.7,
       response_format: { type: "json_object" }
     });
@@ -51,7 +63,7 @@ ${pdfText}`;
         // Just extract values if it's an object
         questions = Object.values(parsed);
       }
-    } catch (e) {
+    } catch {
       // Fallback if parsing fails, split by newline and clean
       questions = content.split('\n').filter(q => q.trim().length > 0).map(q => q.replace(/^\d+\.\s*/, '').trim());
     }
@@ -62,10 +74,13 @@ ${pdfText}`;
     }
 
     return NextResponse.json({ questions: questions.slice(0, 15) });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("Error generating questions:", error);
     return NextResponse.json(
-      { error: "Failed to generate questions", details: error.message },
+      {
+        error: "Failed to generate questions",
+        details: error instanceof Error ? error.message : "Unknown error",
+      },
       { status: 500 }
     );
   }

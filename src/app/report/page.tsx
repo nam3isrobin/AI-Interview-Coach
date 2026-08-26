@@ -79,7 +79,7 @@ function ReportContent() {
       <div className="container center-content">
         <div className="glass-panel" style={{ maxWidth: "600px", textAlign: "center" }}>
           <h2>Report Not Found</h2>
-          <p>We couldn't load your interview report.</p>
+          <p>We couldn&apos;t load your interview report.</p>
           <button className="btn btn-primary" onClick={() => router.push("/")} style={{ marginTop: "1rem" }}>
             Return Home
           </button>
@@ -120,7 +120,7 @@ function ReportContent() {
             <div style={{ marginBottom: "1.5rem" }}>
               <strong style={{ color: "var(--text-muted)", fontSize: "0.9rem", textTransform: "uppercase", letterSpacing: "1px" }}>Your Answer</strong>
               <p style={{ color: "var(--text-color)", marginTop: "0.5rem", padding: "1rem", background: "rgba(255,255,255,0.03)", borderRadius: "8px" }}>
-                "{item.answer}"
+                &quot;{item.answer}&quot;
               </p>
             </div>
             

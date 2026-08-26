@@ -30,20 +30,26 @@ export default function InterviewPage() {
     try {
       const stored = localStorage.getItem("interview_questions");
       if (stored) {
-        const parsed = JSON.parse(stored);
+        const parsed: unknown = JSON.parse(stored);
         if (Array.isArray(parsed) && parsed.length > 0) {
           // LLM returns an array of strings, map them to Question objects
-          const formatted = parsed.map((q: string, i: number) => ({
-            id: `q${i + 1}`,
-            text: typeof q === 'string' ? q : (q as any).text || JSON.stringify(q)
-          }));
+          const formatted = parsed.map((q: unknown, i: number) => {
+            const text = typeof q === "string"
+              ? q
+              : q && typeof q === "object" && "text" in q && typeof q.text === "string"
+                ? q.text
+                : JSON.stringify(q);
+            return { id: `q${i + 1}`, text };
+          });
+          // This effect initializes state from persisted client-side data.
+          // eslint-disable-next-line react-hooks/set-state-in-effect
           setQuestions(formatted);
           setLoading(false);
           return;
         }
       }
       throw new Error("No questions found");
-    } catch (err) {
+    } catch {
       // Fallback
       const mockQ = Array.from({ length: 15 }, (_, i) => ({
         id: `q${i + 1}`,
@@ -95,8 +101,8 @@ export default function InterviewPage() {
       } else {
         router.push("/report");
       }
-    } catch (err: any) {
-      setError(err.message || "Something went wrong.");
+    } catch (error: unknown) {
+      setError(error instanceof Error ? error.message : "Something went wrong.");
       setSubmitting(false);
     }
   };
@@ -122,7 +128,7 @@ export default function InterviewPage() {
 
       mediaRecorder.start();
       setIsRecording(true);
-    } catch (err) {
+    } catch {
       setError("Microphone access denied or not available.");
     }
   };
@@ -151,8 +157,8 @@ export default function InterviewPage() {
       if (data.text) {
         setCurrentText((prev) => (prev ? prev + " " + data.text : data.text));
       }
-    } catch (err: any) {
-      setError(err.message || "Transcription error.");
+    } catch (error: unknown) {
+      setError(error instanceof Error ? error.message : "Transcription error.");
     } finally {
       setTranscribing(false);
     }

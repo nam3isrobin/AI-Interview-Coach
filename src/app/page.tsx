@@ -41,7 +41,7 @@ export default function Home() {
           const errData = await res.json();
           if (errData.details) backendError = errData.details;
           else if (errData.error) backendError = errData.error;
-        } catch (e) {}
+        } catch {}
         throw new Error(backendError);
       }
 
@@ -52,8 +52,8 @@ export default function Home() {
       
       // Navigating to interview page
       router.push("/interview");
-    } catch (err: any) {
-      setError(err.message || "An error occurred.");
+    } catch (error: unknown) {
+      setError(error instanceof Error ? error.message : "An error occurred.");
       setLoading(false);
     }
   };
