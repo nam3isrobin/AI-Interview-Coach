@@ -21,7 +21,8 @@ export async function POST(req: NextRequest) {
     // Parse PDF
     const pdfText: string = await parsePDF(buffer);
 
-    const prompt = `You are an expert AI interview coach. Please evaluate the user's interview performance based on the following context.
+    const systemPrompt = `You are an expert AI interview coach. You must output valid JSON only.`;
+    const prompt = `Please evaluate the user's interview performance based on the following context.
 Job Description:
 ${jd}
 
@@ -49,9 +50,13 @@ Provide a detailed evaluation in JSON format with the following structure:
 }`;
 
     const completion = await groq.chat.completions.create({
-      messages: [{ role: "user", content: prompt }],
+      messages: [
+        { role: "system", content: systemPrompt },
+        { role: "user", content: prompt }
+      ],
       model: "qwen/qwen3.6-27b",
       temperature: 0.7,
+      max_completion_tokens: 4096,
       response_format: { type: "json_object" }
     });
 

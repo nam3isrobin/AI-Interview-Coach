@@ -23,18 +23,31 @@ export async function POST(req: NextRequest) {
 
     // Call Groq
     const groq = new Groq({ apiKey: process.env.GROQ_API_KEY || "dummy" });
-    const prompt = `You are an expert AI interview coach. Based on the following resume and job description, generate 15 relevant interview questions. Return a JSON object with a single key "questions" containing an array of strings, where each string is a question.
+    const systemPrompt = `You are an expert AI interview coach. You must output valid JSON only.`;
+    const prompt = `Based on the following resume and job description, generate 15 relevant interview questions.
 
 Job Description:
 ${jd}
 
 Resume:
-${pdfText}`;
+${pdfText}
+
+Return a valid JSON object strictly matching this format:
+{
+  "questions": [
+    "question 1",
+    "question 2"
+  ]
+}`;
 
     const completion = await groq.chat.completions.create({
-      messages: [{ role: "user", content: prompt }],
+      messages: [
+        { role: "system", content: systemPrompt },
+        { role: "user", content: prompt }
+      ],
       model: "qwen/qwen3.6-27b",
       temperature: 0.7,
+      max_completion_tokens: 4096,
       response_format: { type: "json_object" }
     });
 
