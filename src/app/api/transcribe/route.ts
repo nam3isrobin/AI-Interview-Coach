@@ -19,10 +19,11 @@ export async function POST(req: NextRequest) {
     });
 
     return NextResponse.json({ text: transcription.text });
-  } catch (error: any) {
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : "Failed to transcribe audio";
     console.error("Transcription error:", error);
     return NextResponse.json(
-      { error: "Failed to transcribe audio", details: error.message },
+      { error: "Failed to transcribe audio", details: message },
       { status: 500 }
     );
   }
