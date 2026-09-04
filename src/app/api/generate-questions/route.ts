@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import Groq from "groq-sdk";
 import { parsePDF } from "@/utils/pdfParser";
+import { supabase, isSupabaseConfigured } from "@/lib/supabase";
+import { executeResilientCompletion } from "@/lib/llm";
 
 function tryParseJSON(str: string): unknown {
   try {
@@ -52,6 +53,9 @@ export async function POST(req: NextRequest) {
   try {
     let resumeText = "";
     let jd = "";
+    let uploadedFileName = "";
+    let uploadedFilePath = "";
+    let uploadedFileSize = 0;
 
     const contentType = req.headers.get("content-type") || "";
 
@@ -68,9 +72,33 @@ export async function POST(req: NextRequest) {
       jd = (jdVal || "").trim();
 
       if (resume instanceof File) {
+        uploadedFileName = resume.name || "resume.pdf";
+        uploadedFileSize = resume.size;
         try {
           const buffer = await resume.arrayBuffer();
           resumeText = await parsePDF(buffer);
+
+          // Upload resume to Supabase Storage if configured
+          if (isSupabaseConfigured()) {
+            const timestamp = Date.now();
+            const sanitizedName = uploadedFileName.replace(/[^a-zA-Z0-9._-]/g, "_");
+            const storagePath = `${timestamp}_${sanitizedName}`;
+
+            const nodeBuffer = Buffer.from(buffer);
+            const { data: uploadData, error: uploadErr } = await supabase.storage
+              .from("resumes")
+              .upload(storagePath, nodeBuffer, {
+                contentType: "application/pdf",
+                upsert: false,
+              });
+
+            if (!uploadErr && uploadData) {
+              uploadedFilePath = uploadData.path;
+            } else if (uploadErr) {
+              console.warn("Storage upload notice:", uploadErr.message);
+              uploadedFilePath = storagePath;
+            }
+          }
         } catch (pdfErr) {
           console.warn("PDF parse error:", pdfErr);
           return NextResponse.json(
@@ -103,8 +131,7 @@ export async function POST(req: NextRequest) {
       ? `${jd.slice(0, 2200)}\n\n[... Job description truncated for prompt efficiency ...]`
       : jd;
 
-    // Call Groq
-    const groq = new Groq({ apiKey: process.env.GROQ_API_KEY || "dummy" });
+    // Call AI with cascading model fallback
     const systemPrompt = `You are an expert AI interview coach. Generate insightful, realistic, and role-tailored interview questions covering technical fundamentals, system design, problem solving, behavioral scenarios (STAR method), and past experience. You must output valid JSON only.`;
     
     const prompt = `Based on the following resume and job description, generate exactly 15 tailored interview questions.
@@ -138,36 +165,18 @@ Return a valid JSON object strictly matching this format:
 
     let content = "";
     try {
-      const completion = await groq.chat.completions.create({
+      const result = await executeResilientCompletion({
         messages: [
           { role: "system", content: systemPrompt },
           { role: "user", content: prompt }
         ],
-        model: "qwen/qwen3.6-27b",
         temperature: 0.5,
-        max_completion_tokens: 1500,
-        response_format: { type: "json_object" }
+        maxTokens: 1800,
+        jsonMode: true
       });
-      content = completion.choices[0]?.message?.content || "";
+      content = result.content;
     } catch (apiErr) {
-      console.warn("Primary question generation call failed:", apiErr instanceof Error ? apiErr.message : apiErr);
-      const isRateOrTPMLimit = apiErr instanceof Error && (apiErr.message.includes("413") || apiErr.message.includes("rate_limit") || apiErr.message.includes("TPM"));
-      if (!isRateOrTPMLimit) {
-        try {
-          const fallbackCompletion = await groq.chat.completions.create({
-            messages: [
-              { role: "system", content: "You are an AI interview coach. Output only a raw JSON object with a 'questions' array containing 15 questions." },
-              { role: "user", content: prompt }
-            ],
-            model: "qwen/qwen3.6-27b",
-            temperature: 0.5,
-            max_completion_tokens: 1200
-          });
-          content = fallbackCompletion.choices[0]?.message?.content || "";
-        } catch (fbErr) {
-          console.warn("Fallback question generation call also failed:", fbErr instanceof Error ? fbErr.message : fbErr);
-        }
-      }
+      console.warn("Resilient question generation cascade failed:", apiErr instanceof Error ? apiErr.message : apiErr);
     }
 
     let questions: string[] = [];
@@ -241,7 +250,10 @@ Return a valid JSON object strictly matching this format:
 
     return NextResponse.json({
       questions: questions.slice(0, 15),
-      resumeText: resumeText
+      resumeText: resumeText,
+      fileName: uploadedFileName || "resume.pdf",
+      filePath: uploadedFilePath || "",
+      fileSize: uploadedFileSize || 0
     });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : "Failed to generate questions";
@@ -252,4 +264,3 @@ Return a valid JSON object strictly matching this format:
     );
   }
 }
-

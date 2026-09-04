@@ -68,11 +68,20 @@ export default function Home() {
         throw new Error(backendError);
       }
 
-      const data = (await res.json()) as { questions?: unknown[]; resumeText?: string };
+      const data = (await res.json()) as {
+        questions?: unknown[];
+        resumeText?: string;
+        fileName?: string;
+        filePath?: string;
+        fileSize?: number;
+      };
       if (data && Array.isArray(data.questions)) {
         safeStorage.setItem("interview_questions", JSON.stringify(data.questions));
         safeStorage.setItem("interview_job_description", jobDescription.trim());
         safeStorage.setItem("interview_resume_text", data.resumeText || "");
+        if (data.fileName) safeStorage.setItem("interview_resume_name", data.fileName);
+        if (data.filePath) safeStorage.setItem("interview_resume_path", data.filePath);
+        if (data.fileSize) safeStorage.setItem("interview_resume_size", String(data.fileSize));
         safeStorage.removeItem("interview_report");
         safeStorage.removeItem("interview_answers");
       }

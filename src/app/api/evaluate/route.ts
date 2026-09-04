@@ -1,6 +1,7 @@
-import { NextRequest, NextResponse } from "next/server";
-import Groq from "groq-sdk";
+import { NextRequest, NextResponse, after } from "next/server";
 import { parsePDF } from "@/utils/pdfParser";
+import { supabase, isSupabaseConfigured } from "@/lib/supabase";
+import { executeResilientCompletion } from "@/lib/llm";
 
 interface TranscriptItem {
   questionId: string;
@@ -36,6 +37,59 @@ interface NormalizedResponse {
   weaknesses: string[];
   details: NormalizedDetailItem[];
   feedback: NormalizedDetailItem[];
+}
+
+interface PersistSubmissionParams {
+  fileName: string;
+  filePath: string;
+  fileSize: number;
+  jobDescription: string;
+  overallScore: number;
+  strengths: string[];
+  weaknesses: string[];
+  questionCount: number;
+  transcript: NormalizedDetailItem[];
+  fullReport: NormalizedResponse;
+}
+
+async function persistInterviewSubmission({
+  fileName,
+  filePath,
+  fileSize,
+  jobDescription,
+  overallScore,
+  strengths,
+  weaknesses,
+  questionCount,
+  transcript,
+  fullReport,
+}: PersistSubmissionParams): Promise<void> {
+  if (!isSupabaseConfigured()) {
+    return;
+  }
+
+  try {
+    const { error: insertErr } = await supabase.from("interview_submissions").insert([
+      {
+        file_name: fileName || "resume.pdf",
+        file_path: filePath || null,
+        file_size: fileSize || null,
+        job_description: jobDescription || null,
+        overall_score: overallScore,
+        strengths: strengths || [],
+        weaknesses: weaknesses || [],
+        question_count: questionCount,
+        transcript: transcript || [],
+        full_report: fullReport || {},
+      },
+    ]);
+
+    if (insertErr) {
+      console.error("[Supabase Persistence Error]: Failed to insert interview submission:", insertErr);
+    }
+  } catch (err) {
+    console.error("[Supabase Persistence Exception]:", err);
+  }
 }
 
 function parseScore(val: unknown): number | null {
@@ -176,12 +230,13 @@ function generateFallbackEvaluation(
   };
 }
 
-const groq = new Groq({ apiKey: process.env.GROQ_API_KEY || "dummy" });
-
 export async function POST(req: NextRequest) {
   try {
     let resumeText = "";
     let jd = "";
+    let fileName = "resume.pdf";
+    let filePath = "";
+    let fileSize = 0;
     let questionsList: string[] = [];
     let transcriptList: TranscriptItem[] = [];
     let answersObj: Record<string, string> = {};
@@ -192,14 +247,41 @@ export async function POST(req: NextRequest) {
       const formData = await req.formData();
       const resume = formData.get("resume");
       if (resume instanceof File) {
+        fileName = resume.name || "resume.pdf";
+        fileSize = resume.size;
         const buffer = await resume.arrayBuffer();
         resumeText = await parsePDF(buffer);
+
+        if (isSupabaseConfigured()) {
+          const timestamp = Date.now();
+          const sanitizedName = fileName.replace(/[^a-zA-Z0-9._-]/g, "_");
+          const storagePath = `${timestamp}_${sanitizedName}`;
+          const nodeBuffer = Buffer.from(buffer);
+          const { data: uploadData, error: uploadErr } = await supabase.storage
+            .from("resumes")
+            .upload(storagePath, nodeBuffer, {
+              contentType: "application/pdf",
+              upsert: false,
+            });
+          if (!uploadErr && uploadData) {
+            filePath = uploadData.path;
+          } else {
+            filePath = storagePath;
+          }
+        }
       } else if (typeof resume === "string") {
         resumeText = resume.trim();
       }
 
       const jdVal = (formData.get("jd") || formData.get("jobDescription")) as string | null;
       jd = (jdVal || "").trim();
+
+      const fName = formData.get("fileName") as string | null;
+      if (fName) fileName = fName;
+      const fPath = formData.get("filePath") as string | null;
+      if (fPath) filePath = fPath;
+      const fSize = formData.get("fileSize") as string | null;
+      if (fSize) fileSize = parseInt(fSize, 10) || 0;
 
       const rawQuestions = formData.get("questions");
       if (rawQuestions) {
@@ -236,6 +318,9 @@ export async function POST(req: NextRequest) {
       const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
       jd = typeof body.jd === "string" ? body.jd.trim() : typeof body.jobDescription === "string" ? body.jobDescription.trim() : "";
       resumeText = typeof body.resumeText === "string" ? body.resumeText.trim() : typeof body.resume === "string" ? body.resume.trim() : "";
+      if (typeof body.fileName === "string") fileName = body.fileName;
+      if (typeof body.filePath === "string") filePath = body.filePath;
+      if (typeof body.fileSize === "number") fileSize = body.fileSize;
 
       if (Array.isArray(body.questions)) {
         questionsList = body.questions.map((q: unknown) => {
@@ -364,38 +449,18 @@ Ensure all ${transcriptList.length} questions are included in details array.`;
 
     let content = "";
     try {
-      const completion = await groq.chat.completions.create({
+      const result = await executeResilientCompletion({
         messages: [
           { role: "system", content: systemPrompt },
           { role: "user", content: prompt }
         ],
-        model: "qwen/qwen3.6-27b",
         temperature: 0.3,
-        max_completion_tokens: 2048,
-        response_format: { type: "json_object" }
+        maxTokens: 2500,
+        jsonMode: true
       });
-      content = completion.choices[0]?.message?.content || "";
+      content = result.content;
     } catch (apiErr: unknown) {
-      console.warn("Primary Groq evaluation call failed:", apiErr instanceof Error ? apiErr.message : apiErr);
-      
-      // If error is not a rate limit / 413, attempt one fallback call without strict response_format
-      const isRateOrTPMLimit = apiErr instanceof Error && (apiErr.message.includes("413") || apiErr.message.includes("rate_limit") || apiErr.message.includes("TPM"));
-      if (!isRateOrTPMLimit) {
-        try {
-          const fallbackCompletion = await groq.chat.completions.create({
-            messages: [
-              { role: "system", content: "You are an AI interview coach. Output only a raw JSON object." },
-              { role: "user", content: prompt }
-            ],
-            model: "qwen/qwen3.6-27b",
-            temperature: 0.3,
-            max_completion_tokens: 1800
-          });
-          content = fallbackCompletion.choices[0]?.message?.content || "";
-        } catch (fbErr: unknown) {
-          console.warn("Fallback Groq call also failed:", fbErr instanceof Error ? fbErr.message : fbErr);
-        }
-      }
+      console.warn("Resilient Groq/Gemini evaluation cascade failed:", apiErr instanceof Error ? apiErr.message : apiErr);
     }
 
     const rawEvaluation = extractEvaluationJSON(content);
@@ -486,7 +551,7 @@ Ensure all ${transcriptList.length} questions are included in details array.`;
 
       const reportId = `report_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
 
-      return NextResponse.json({
+      const finalResponse: NormalizedResponse = {
         reportId,
         overallScore,
         summary,
@@ -494,11 +559,45 @@ Ensure all ${transcriptList.length} questions are included in details array.`;
         weaknesses,
         details: normalizedDetails,
         feedback: normalizedDetails
+      };
+
+      // Asynchronous persistence to Supabase in background
+      after(async () => {
+        await persistInterviewSubmission({
+          fileName,
+          filePath,
+          fileSize,
+          jobDescription: jd,
+          overallScore,
+          strengths,
+          weaknesses,
+          questionCount: normalizedDetails.length,
+          transcript: normalizedDetails,
+          fullReport: finalResponse,
+        });
       });
+
+      return NextResponse.json(finalResponse);
     }
 
     // Resilient fallback evaluation if LLM was unavailable / rate-limited
     const fallbackReport = generateFallbackEvaluation(transcriptList, jd);
+
+    after(async () => {
+      await persistInterviewSubmission({
+        fileName,
+        filePath,
+        fileSize,
+        jobDescription: jd,
+        overallScore: fallbackReport.overallScore,
+        strengths: fallbackReport.strengths,
+        weaknesses: fallbackReport.weaknesses,
+        questionCount: fallbackReport.details.length,
+        transcript: fallbackReport.details,
+        fullReport: fallbackReport,
+      });
+    });
+
     return NextResponse.json(fallbackReport);
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : "Failed to evaluate interview";

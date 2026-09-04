@@ -250,10 +250,17 @@ export default function InterviewPage() {
 
       const jd = safeStorage.getItem("interview_job_description") || "";
       const resumeText = safeStorage.getItem("interview_resume_text") || "";
+      const fileName = safeStorage.getItem("interview_resume_name") || "resume.pdf";
+      const filePath = safeStorage.getItem("interview_resume_path") || "";
+      const rawFileSize = safeStorage.getItem("interview_resume_size") || "0";
+      const fileSize = parseInt(rawFileSize, 10) || 0;
 
       const payload = {
         jobDescription: jd,
         resumeText: resumeText,
+        fileName: fileName,
+        filePath: filePath,
+        fileSize: fileSize,
         questions: questions.map((q) => q.text),
         answers: finalAnswers,
         transcript: transcript
