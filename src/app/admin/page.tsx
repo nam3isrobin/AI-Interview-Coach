@@ -59,8 +59,39 @@ export default function AdminPage() {
   }, [page]);
 
   useEffect(() => {
-    loadSubmissions();
-  }, [loadSubmissions]);
+    let ignore = false;
+    async function init() {
+      try {
+        const res = await fetch("/api/admin/submissions?page=1&limit=15");
+        if (ignore) return;
+        if (res.ok) {
+          const data = await res.json();
+          if (ignore) return;
+          setSubmissions(data.submissions || []);
+          setIsAuthenticated(true);
+          if (data.pagination) {
+            setTotalPages(data.pagination.totalPages || 1);
+            setTotalCount(data.pagination.total ?? (data.submissions?.length || 0));
+          }
+        } else if (res.status === 401) {
+          setIsAuthenticated(false);
+        }
+      } catch (err) {
+        if (!ignore) {
+          console.error("Failed to load submissions:", err);
+        }
+      } finally {
+        if (!ignore) {
+          setIsLoading(false);
+        }
+      }
+    }
+
+    init();
+    return () => {
+      ignore = true;
+    };
+  }, []);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
